@@ -117,6 +117,19 @@ def test_empty_city_is_rejected_without_request(run_with_client):
     run_with_client(test)
 
 
+def test_non_city_queries_are_rejected_without_request(run_with_client):
+    async def test(client, calls):
+        for query in ("auto:ip", "AUTO:IP", "8.8.8.8", "2001:4860:4860::8888", "[::1]"):
+            with pytest.raises(CityNotFoundError):
+                await client.current(query)
+        assert calls == []
+        await client.current("id:2801268")  # autocomplete values still work
+        await client.current("51.52,-0.11")  # stored default city coordinates too
+        assert len(calls) == 2
+
+    run_with_client(test)
+
+
 def test_invalid_key_and_quota(run_with_client):
     async def bad_key(client, calls):
         with pytest.raises(WeatherAPIError) as info:

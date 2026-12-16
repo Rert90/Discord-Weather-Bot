@@ -82,7 +82,7 @@ pip install -r requirements-dev.txt
 ```powershell
 python -m pytest
 ```
-Sunt 39 de teste și niciunul nu are nevoie de internet sau de Discord:
+Sunt 42 de teste și niciunul nu are nevoie de internet sau de Discord:
 - `test_database.py`: preferințe, istoric, abonamente, persistență pe disc;
 - `test_weather_api.py`: clientul HTTP rulat contra unui server WeatherAPI fals, local (aiohttp). Acoperă oraș inexistent, cheie invalidă, quota depășită, eroare 5xx, eroare de rețea, cache, deduplicarea alertelor;
 - `test_formatting.py`: conținutul embed-urilor, unitățile metric/imperial și limitele Discord (6000 de caractere, 25 de câmpuri…);

@@ -7,6 +7,7 @@ forecast, air quality, severe weather alerts, local time and city autocomplete.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import time
 from typing import Any
@@ -130,7 +131,7 @@ class WeatherAPIClient:
         url = f"{self.base_url}/{endpoint}"
         try:
             async with session.get(url, params={"key": self.api_key, **params},
-                                   timeout=self._timeout) as resp:
+                                   timeout=self._timeout, allow_redirects=False) as resp:
                 try:
                     data = await resp.json(content_type=None)
                 except (aiohttp.ContentTypeError, ValueError):
@@ -141,7 +142,9 @@ class WeatherAPIClient:
                 "The weather service took too long to respond. Please try again."
             ) from exc
         except aiohttp.ClientError as exc:
-            log.warning("Network error calling %s: %s", endpoint, exc)
+            # Only the exception type: some aiohttp errors embed the full URL,
+            # which contains the API key.
+            log.warning("Network error calling %s: %s", endpoint, type(exc).__name__)
             raise WeatherServiceUnavailable(
                 "I couldn't reach the weather service. Please try again in a moment."
             ) from exc
@@ -169,7 +172,25 @@ def _clean(city: str) -> str:
         raise CityNotFoundError(_ERROR_MESSAGES[1003], code=1003)
     if len(city) > 100:
         raise CityNotFoundError("That city name is too long.", code=1006)
+    if _is_forbidden_query(city):
+        raise CityNotFoundError("Please type a city name.", code=1006)
     return city
+
+
+def _is_forbidden_query(query: str) -> bool:
+    """Blocks WeatherAPI lookups that aren't about a city.
+
+    ``auto:ip`` would geolocate the machine running the bot (revealing where it
+    is hosted) and bare IP addresses turn the bot into an IP geolocation tool.
+    """
+    lowered = query.lower()
+    if lowered.startswith("auto:"):
+        return True
+    try:
+        ipaddress.ip_address(lowered.strip("[]"))
+    except ValueError:
+        return False
+    return True
 
 
 def _to_error(status: int, data: Any, endpoint: str) -> WeatherAPIError:

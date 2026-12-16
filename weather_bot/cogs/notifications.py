@@ -96,7 +96,9 @@ class NotificationsCog(commands.Cog, name="Notifications"):
         now_local = now_in(prefs.timezone)
         already_passed = now_local.strftime("%H:%M") >= notify_time
         last_sent = now_local.date().isoformat() if already_passed else None
-        created = self.bot.db.subscribe(interaction.user.id, interaction.channel_id,
+        # The channel is only a fallback for closed DMs, so keep it only for servers
+        channel_id = interaction.channel_id if interaction.guild_id else None
+        created = self.bot.db.subscribe(interaction.user.id, channel_id,
                                         notify_time, last_sent)
         self._retry_at.pop(interaction.user.id, None)
 
@@ -172,6 +174,12 @@ class NotificationsCog(commands.Cog, name="Notifications"):
             try:
                 channel = (self.bot.get_channel(sub.channel_id)
                            or await self.bot.fetch_channel(sub.channel_id))
+                if not await self._user_can_see(channel, sub.user_id):
+                    # The user left the server or lost access: stop posting there
+                    log.info("User %s can no longer see channel %s; removing the fallback",
+                             sub.user_id, sub.channel_id)
+                    self.bot.db.clear_channel(sub.user_id)
+                    return False
                 if isinstance(channel, discord.abc.Messageable):
                     await channel.send(
                         content=f"<@{sub.user_id}>", embed=embed,
@@ -181,6 +189,20 @@ class NotificationsCog(commands.Cog, name="Notifications"):
                 log.warning("Could not post daily update for %s in channel %s: %s",
                             sub.user_id, sub.channel_id, exc)
         return False
+
+    @staticmethod
+    async def _user_can_see(channel, user_id: int) -> bool:
+        """True if ``user_id`` is still in the channel's server and can view it."""
+        guild = getattr(channel, "guild", None)
+        if guild is None:
+            return False
+        member = guild.get_member(user_id)
+        if member is None:
+            try:
+                member = await guild.fetch_member(user_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                return False
+        return channel.permissions_for(member).view_channel
 
 
 async def setup(bot: "WeatherBot") -> None:

@@ -80,7 +80,7 @@ class FakeFollowup:
 def interaction(bot, user_id=42):
     log = []
     return SimpleNamespace(client=bot, user=SimpleNamespace(id=user_id), channel_id=777,
-                           command=None, response=FakeResponse(log),
+                           guild_id=555, command=None, response=FakeResponse(log),
                            followup=FakeFollowup(log), log=log)
 
 
@@ -258,29 +258,75 @@ def test_daily_notification_sent_once(run_bot):
     run_bot(test)
 
 
+class ClosedDMs:
+    async def send(self, **kwargs):
+        raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"),
+                                "Cannot send messages to this user")
+
+
+class FakeGuild:
+    def __init__(self, members):
+        self.members = members  # user_id -> can view the channel
+
+    def get_member(self, user_id):
+        return user_id if user_id in self.members else None
+
+    async def fetch_member(self, user_id):
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")
+
+
+def make_channel(guild, posted):
+    class Channel(discord.abc.Messageable):
+        async def _get_channel(self):
+            return self
+
+        def permissions_for(self, member):
+            return SimpleNamespace(view_channel=guild.members[member])
+
+        async def send(self, **kwargs):
+            posted.append(kwargs)
+
+    channel = Channel()
+    channel.guild = guild
+    return channel
+
+
+def _setup_closed_dms(bot, members, posted):
+    bot.get_user = lambda user_id: ClosedDMs()
+    bot.get_channel = lambda channel_id: make_channel(FakeGuild(members), posted)
+    bot.db.set_default_city(42, "London, United Kingdom", "Europe/London")
+    bot.db.subscribe(42, 777, "00:00")
+
+
 def test_daily_notification_falls_back_to_channel(run_bot):
     async def test(bot):
         posted = []
-
-        class ClosedDMs:
-            async def send(self, **kwargs):
-                raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"),
-                                        "Cannot send messages to this user")
-
-        class Channel(discord.abc.Messageable):
-            async def _get_channel(self):
-                return self
-
-            async def send(self, **kwargs):
-                posted.append(kwargs)
-
-        bot.get_user = lambda user_id: ClosedDMs()
-        bot.get_channel = lambda channel_id: Channel()
-        bot.db.set_default_city(42, "London, United Kingdom", "Europe/London")
-        bot.db.subscribe(42, 777, "00:00")
-
+        _setup_closed_dms(bot, {42: True}, posted)
         await bot.get_cog("Notifications")._maybe_notify(bot.db.get_subscription(42))
         assert len(posted) == 1 and posted[0]["content"] == "<@42>"
+
+    run_bot(test)
+
+
+def test_no_channel_post_after_user_left_or_lost_access(run_bot):
+    async def test(bot):
+        for members in ({}, {42: False}):  # left the server / can't see the channel
+            posted = []
+            _setup_closed_dms(bot, members, posted)
+            await bot.get_cog("Notifications")._maybe_notify(bot.db.get_subscription(42))
+            assert posted == []
+            assert bot.db.get_subscription(42).channel_id is None  # fallback removed
+
+    run_bot(test)
+
+
+def test_subscribe_from_dm_stores_no_channel(run_bot):
+    async def test(bot):
+        await cmd(bot, "Preferences", "setcity")(interaction(bot), city="London")
+        inter = interaction(bot)
+        inter.guild_id = None
+        await cmd(bot, "Notifications", "subscribe")(inter, time="09:00")
+        assert bot.db.get_subscription(42).channel_id is None
 
     run_bot(test)
 

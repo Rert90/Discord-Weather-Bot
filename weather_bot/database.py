@@ -244,6 +244,13 @@ class Database:
     def all_subscriptions(self) -> list[Subscription]:
         return self._select_subscriptions("", ())
 
+    def clear_channel(self, user_id: int) -> None:
+        """Remove the channel fallback of a subscription."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE subscriptions SET channel_id = NULL WHERE user_id = ?", (user_id,)
+            )
+
     def mark_sent(self, user_id: int, local_date: str) -> None:
         with self._lock, self._conn:
             self._conn.execute(
