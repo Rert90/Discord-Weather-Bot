@@ -7,8 +7,8 @@ forecast, air quality, severe weather alerts, local time and city autocomplete.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
+import re
 import time
 from typing import Any
 
@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.weatherapi.com/v1"
 MAX_FORECAST_DAYS = 3  # free plan limit, and what the project asks for
+_IP_LIKE_RE = re.compile(r"[0-9a-f.:\[\]%/]+")
 
 # WeatherAPI error codes -> message shown to the user
 _ERROR_MESSAGES = {
@@ -186,11 +187,12 @@ def _is_forbidden_query(query: str) -> bool:
     lowered = query.lower()
     if lowered.startswith("auto:"):
         return True
-    try:
-        ipaddress.ip_address(lowered.strip("[]"))
-    except ValueError:
-        return False
-    return True
+    # Anything that *looks* like an IP (v4, v6, with port, zero-padded, bracketed...)
+    # is rejected by shape, so we don't depend on Python's IP parser agreeing
+    # with WeatherAPI's. City names always contain letters outside a-f, and
+    # "lat,lon" coordinates contain a comma, so neither matches.
+    candidate = lowered.split("%", 1)[0]  # drop an IPv6 zone id like "%eth0"
+    return bool(_IP_LIKE_RE.fullmatch(candidate)) and bool(re.search(r"[\d:]", candidate))
 
 
 def _to_error(status: int, data: Any, endpoint: str) -> WeatherAPIError:
