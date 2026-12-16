@@ -84,6 +84,10 @@ class WeatherBot(commands.Bot):
 
 
 def setup_logging(level: str, log_file: str | None) -> None:
+    # Windows consoles default to cp1252, which can't print emoji in user/city names
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
     if log_file:
         handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
